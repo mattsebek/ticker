@@ -188,10 +188,20 @@ export const gameweekService = {
    * selection is respected. Idempotent per (user, round).
    */
   lockPendingLineups(): { round: number; locked: number } | null {
-    const nextRound = fantasyRepo.maxScoredRound() + 1;
-    const kickoff = gameweekService.nextKickoff();
-    if (!kickoff || Date.now() < new Date(kickoff).getTime()) return null;
-    return { round: nextRound, locked: lockRoundForAllAccounts(nextRound) };
+    // Walk forward from the first unscored round and lock EVERY round whose
+    // deadline has passed — not just the first one. If result ingestion lags
+    // (e.g. the stats API is down for a week), round N+1 can kick off while
+    // round N is still unscored; locking only maxScoredRound()+1 would leave
+    // N+1 unlocked until N finally scores, and then skip it entirely.
+    let round = fantasyRepo.maxScoredRound() + 1;
+    let last: { round: number; locked: number } | null = null;
+    for (;;) {
+      const kickoff = gameweekService.deadlineForRound(round);
+      if (!kickoff || Date.now() < new Date(kickoff).getTime()) break;
+      last = { round, locked: lockRoundForAllAccounts(round) };
+      round++;
+    }
+    return last;
   },
 
   /**
